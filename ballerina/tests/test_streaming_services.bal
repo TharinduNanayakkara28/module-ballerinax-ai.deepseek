@@ -17,6 +17,8 @@
 import ballerina/http;
 import ballerina/test;
 
+const PLAIN_TEXT_FRAME = "upstream connect error or disconnect/reset before headers";
+
 // Mock Server-Sent Events endpoints backing the streaming tests.
 //
 // Each scenario gets its own base path so a test can point a provider at exactly the stream
@@ -110,6 +112,28 @@ service /sse on new http:Listener(8081) {
         return sseEvents([
             chatChunk(string `{"role":"assistant","content":"Partial"}`),
             string `{"error":{"message":"Rate limit reached","type":"rate_limit_error"}}`
+        ]);
+    }
+
+    // The stream stops part-way: content, but neither a finish reason nor `[DONE]`.
+    resource function post truncated/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([chatChunk(string `{"role":"assistant","content":"Partial"}`)]);
+    }
+
+    // A frame whose `data` is plain text rather than JSON, as a gateway or proxy in front of DeepSeek may send.
+    resource function post plaintext/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Partial"}`),
+            PLAIN_TEXT_FRAME
+        ]);
+    }
+
+    // A finish reason is delivered but the `[DONE]` sentinel is not, as some OpenAI-compatible gateways do. The
+    // response is complete, so it must not be reported as truncated.
+    resource function post nodone/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Hello"}`),
+            chatChunkWithFinishReason("stop")
         ]);
     }
 

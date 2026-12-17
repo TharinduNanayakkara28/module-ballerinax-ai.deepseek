@@ -507,6 +507,20 @@ isolated function openSseStream(http:Client llmClient, string path, anydata requ
     return sseStream;
 }
 
+const MAX_ERROR_DATA_LENGTH = 200;
+
+# Shortens event data for use inside an error message.
+#
+# + data - The event data
+# + return - The data, trimmed and capped at `MAX_ERROR_DATA_LENGTH` characters
+isolated function truncateForMessage(string data) returns string {
+    string trimmed = data.trim();
+    if trimmed.length() <= MAX_ERROR_DATA_LENGTH {
+        return trimmed;
+    }
+    return trimmed.substring(0, MAX_ERROR_DATA_LENGTH) + "...";
+}
+
 # Pulls the human-readable detail out of a non-2xx streaming response, which carries the
 # usual DeepSeek `{"error": {"message": ...}}` body rather than an event stream. Reading it
 # also drains the payload, so the connection is released back to the pool.
@@ -545,6 +559,9 @@ class DeepSeekChunkIterator {
     private final observe:LlmSpan span;
     private final isolated function (ai:Error? err) returns () closeSpan;
     private boolean done = false;
+    // Whether the response reached its end: a finish reason or the `[DONE]` sentinel was seen. A stream that ends
+    // without either was cut short.
+    private boolean completed = false;
 
     isolated function init(stream<http:SseEvent, error?> sseStream, observe:LlmSpan span,
             isolated function (ai:Error? err) returns () closeSpan) {
@@ -557,10 +574,19 @@ class DeepSeekChunkIterator {
         while !self.isDone() {
             record {|http:SseEvent value;|}|error? event = self.sseStream.next();
             if event is () {
-                return self.finish();
+                if self.isCompleted() {
+                    return self.finish();
+                }
+                // Returning the partial answer as a normal completion would hand the caller a truncated answer
+                // that looks complete.
+                return self.failStream(error ai:LlmInvalidResponseError(
+                        "Model stream ended before the response was complete"));
             }
             if event is error {
-                return self.failStream(error ai:LlmConnectionError("Error while reading the model stream", event));
+                // The reason is in the message, not a cause: a query expression over the stream surfaces an
+                // error's cause rather than the error itself.
+                return self.failStream(error ai:LlmConnectionError(
+                        string `Error while reading the model stream: ${event.message()}`));
             }
             string? data = event.value.data;
             if data is () {
@@ -571,12 +597,16 @@ class DeepSeekChunkIterator {
                 continue;
             }
             if trimmedData == "[DONE]" {
+                self.markCompleted();
                 return self.finish();
             }
             json|error payload = trimmedData.fromJsonString();
             if payload is error {
+                // Report the offending payload itself: the parser's own message says nothing about what the
+                // server sent (a gateway may answer with plain text).
                 return self.failStream(error ai:LlmInvalidResponseError(
-                        "Invalid or malformed chunk received from the model", payload));
+                        string `Invalid or malformed chunk received from the model: the event data is not valid JSON: ${
+                        truncateForMessage(trimmedData)}`));
             }
             string? errorMessage = extractStreamErrorFrame(payload);
             if errorMessage is string {
@@ -586,7 +616,7 @@ class DeepSeekChunkIterator {
             DeepSeekChatCompletionChunk|error wireChunk = payload.cloneWithType();
             if wireChunk is error {
                 return self.failStream(error ai:LlmInvalidResponseError(
-                        "Unexpected chunk shape received from the model", wireChunk));
+                        string `Unexpected chunk shape received from the model: ${truncateForMessage(trimmedData)}`));
             }
             self.recordObservations(wireChunk);
             ai:ChatMessageChunk? chunk = toAiChunk(wireChunk);
@@ -615,6 +645,10 @@ class DeepSeekChunkIterator {
             if finishReason is ai:FinishReason {
                 self.span.addFinishReason(finishReason);
                 self.span.addOutputType(observe:TEXT);
+            }
+            if choices[0].finish_reason is string {
+                // Any finish reason, including one outside the normalized set, ends the response.
+                self.markCompleted();
             }
         }
         DeepSeekUsage? usage = wireChunk.usage;
@@ -646,6 +680,18 @@ class DeepSeekChunkIterator {
     private isolated function isDone() returns boolean {
         lock {
             return self.done;
+        }
+    }
+
+    private isolated function markCompleted() {
+        lock {
+            self.completed = true;
+        }
+    }
+
+    private isolated function isCompleted() returns boolean {
+        lock {
+            return self.completed;
         }
     }
 
