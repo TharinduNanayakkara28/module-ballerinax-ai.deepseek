@@ -164,17 +164,41 @@ function testChatAsStreamMapsReasoningContent() returns error? {
     test:assertEquals(joinContent(chunks), "42");
 }
 
+// DeepSeek's `insufficient_system_resource` means it ran out of capacity and stopped part-way. `ai:FinishReason`
+// has no value for it, and mapping it to "no finish reason" would hand the caller an answer that looks complete,
+// so it ends the stream with an error. The text streamed before it is still delivered.
 @test:Config
-function testChatAsStreamMapsUnknownFinishReasonToNil() returns error? {
-    // DeepSeek's `insufficient_system_resource` has no `ai:FinishReason` counterpart; it must
-    // map to `()` rather than panic on a cast.
+function testChatAsStreamReportsInsufficientSystemResourceAsAnError() returns error? {
     ModelProvider model = check streamProvider("unknownfinish");
     stream<ai:ChatMessageChunk, ai:Error?> chunkStream =
         check model->chatAsStream({role: ai:USER, content: "Say hello"});
-    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+    [string, ai:Error?] [text, failure] = drainTextAndError(chunkStream);
 
-    test:assertEquals(joinContent(chunks), "Partial");
-    test:assertEquals(finishReasonOf(chunks), ());
+    test:assertEquals(text, "Partial");
+    test:assertTrue(failure is ai:LlmConnectionError, "Running out of capacity must not look like a normal finish");
+    test:assertTrue((<ai:Error>failure).message().includes("insufficient_system_resource"),
+            string `Unexpected message: ${(<ai:Error>failure).message()}`);
+}
+
+@test:Config
+function testGenerateAsStreamReportsInsufficientSystemResourceAsAnError() returns error? {
+    ModelProvider model = check streamProvider("unknownfinish");
+    stream<string, ai:Error?> textStream = check model->generateAsStream(`Say hello`);
+    string[] fragments = [];
+    ai:Error? failure = ();
+    while true {
+        record {|string value;|}|ai:Error? next = textStream.next();
+        if next is () {
+            break;
+        }
+        if next is ai:Error {
+            failure = next;
+            break;
+        }
+        fragments.push(next.value);
+    }
+    test:assertEquals(fragments, ["Partial"]);
+    test:assertTrue(failure is ai:LlmConnectionError, "A partial answer must be reported as incomplete");
 }
 
 @test:Config

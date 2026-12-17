@@ -507,6 +507,13 @@ isolated function openSseStream(http:Client llmClient, string path, anydata requ
     return sseStream;
 }
 
+# Tells whether a chunk reports that DeepSeek stopped generating because it ran out of capacity.
+#
+# + wireChunk - The wire chunk
+# + return - `true` when the chunk's finish reason is `insufficient_system_resource`
+isolated function hasInsufficientResourceFinish(DeepSeekChatCompletionChunk wireChunk) returns boolean =>
+    wireChunk.choices.length() > 0 && wireChunk.choices[0].finish_reason == "insufficient_system_resource";
+
 const MAX_ERROR_DATA_LENGTH = 200;
 
 # Shortens event data for use inside an error message.
@@ -617,6 +624,14 @@ class DeepSeekChunkIterator {
             if wireChunk is error {
                 return self.failStream(error ai:LlmInvalidResponseError(
                         string `Unexpected chunk shape received from the model: ${truncateForMessage(trimmedData)}`));
+            }
+            if hasInsufficientResourceFinish(wireChunk) {
+                // DeepSeek stops generating part-way when it runs out of capacity. That answer is incomplete, and
+                // `ai:FinishReason` has no value for it, so returning it as a normal finish would hand the caller
+                // a truncated answer that looks complete. The text streamed so far was already delivered.
+                return self.failStream(error ai:LlmConnectionError(
+                        "The model stopped before the response was complete: DeepSeek ran out of system resources " +
+                        "(finish_reason: insufficient_system_resource). Try again later."));
             }
             self.recordObservations(wireChunk);
             ai:ChatMessageChunk? chunk = toAiChunk(wireChunk);
