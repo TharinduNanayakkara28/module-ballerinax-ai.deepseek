@@ -163,6 +163,9 @@ public isolated client class ModelProvider {
 
     # Sends a streaming chat request to the Deepseek model with the given messages and tools.
     #
+    # The `timeout` of the connection configuration (60 seconds by default) also applies to a stream that stays
+    # silent, for example while a reasoning model thinks before its first token. Raise it for such a model.
+    #
     # + messages - List of chat messages or a single user message
     # + tools - Tool definitions to be used for the tool call
     # + stop - Stop sequence to stop the completion
