@@ -150,6 +150,14 @@ service /sse on new http:Listener(8081) {
         return errorResponse(http:STATUS_UNAUTHORIZED, "Authentication Fails, Your api key is invalid");
     }
 
+    // A gateway in front of DeepSeek answers with an HTML page instead of the usual JSON error body.
+    resource function post badgateway/chat/completions() returns http:Response {
+        http:Response response = new;
+        response.statusCode = http:STATUS_BAD_GATEWAY;
+        response.setTextPayload("<html><body>502 Bad Gateway from the proxy</body></html>", "text/html");
+        return response;
+    }
+
     // DeepSeek answers 402 when the account has run out of credit - the failure a caller is
     // most likely to hit in practice, and the one a bare "could not open the stream" hides.
     resource function post insufficientbalance/chat/completions() returns http:Response {

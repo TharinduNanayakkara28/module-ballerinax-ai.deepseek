@@ -535,13 +535,17 @@ isolated function truncateForMessage(string data) returns string {
 # + response - The non-2xx response
 # + return - The failure detail, or `()` when the body carries none
 isolated function extractHttpErrorDetail(http:Response response) returns string? {
-    json|error payload = response.getJsonPayload();
-    if payload is error {
-        string|error text = response.getTextPayload();
-        if text is string && text.trim() != "" {
-            return text.trim();
-        }
+    // The body is read exactly once, as text, and parsed from that string. Reading it as JSON first and falling
+    // back to `getTextPayload` does not work: the first accessor consumes the entity's data source, so once a
+    // non-JSON body (an HTML page from a gateway in front of the model) has failed to parse, the text fallback
+    // errors too and the detail is lost.
+    string|error text = response.getTextPayload();
+    if text is error || text.trim() == "" {
         return ();
+    }
+    json|error payload = text.fromJsonString();
+    if payload is error {
+        return text.trim();
     }
     string? detail = extractStreamErrorFrame(payload);
     if detail is string {

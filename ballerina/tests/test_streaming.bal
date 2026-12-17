@@ -429,6 +429,23 @@ function testChatAsStreamSurfacesHttpErrorStatus() returns error? {
             string `Expected the API error message: ${result.message()}`);
 }
 
+// A non-JSON error body (an HTML page from a gateway) must still be reported: the body can only be read once, so
+// reading it as JSON first would lose the text.
+@test:Config
+function testChatAsStreamSurfacesANonJsonErrorBody() returns error? {
+    ModelProvider model = check streamProvider("badgateway");
+    stream<ai:ChatMessageChunk, ai:Error?>|ai:Error result =
+        model->chatAsStream({role: ai:USER, content: "Say hello"});
+
+    if result !is ai:Error {
+        test:assertFail("Expected a 502 to fail before the stream opens");
+    }
+    test:assertTrue(result is ai:LlmConnectionError, "A gateway failure is a connection error");
+    test:assertTrue(result.message().includes("502"), string `Expected the status: ${result.message()}`);
+    test:assertTrue(result.message().includes("Bad Gateway from the proxy"),
+            string `Expected the body text: ${result.message()}`);
+}
+
 @test:Config
 function testChatAsStreamSurfacesInsufficientBalance() returns error? {
     ModelProvider model = check streamProvider("insufficientbalance");
