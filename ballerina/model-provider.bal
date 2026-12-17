@@ -569,6 +569,8 @@ class DeepSeekChunkIterator {
     // Whether the response reached its end: a finish reason or the `[DONE]` sentinel was seen. A stream that ends
     // without either was cut short.
     private boolean completed = false;
+    // Whether the underlying event stream was closed, so its connection is released exactly once.
+    private boolean released = false;
 
     isolated function init(stream<http:SseEvent, error?> sseStream, observe:LlmSpan span,
             isolated function (ai:Error? err) returns () closeSpan) {
@@ -644,7 +646,7 @@ class DeepSeekChunkIterator {
 
     public isolated function close() returns ai:Error? {
         self.finish();
-        error? result = self.sseStream.close();
+        error? result = self.releaseConnection();
         if result is error {
             return error ai:LlmConnectionError("Error while closing the model stream", result);
         }
@@ -679,11 +681,36 @@ class DeepSeekChunkIterator {
         }
     }
 
-    // Ends the stream, closing the span exactly once, unless it was already done.
+    // Ends the stream, closing the span exactly once, unless it was already done. The connection is released as
+    // well: the response ends at `[DONE]`, but the connection is only returned to the pool once its body is
+    // closed, and a caller that reads to the end (or stops at an error) never calls `close()`.
     private isolated function finish(ai:Error? err = ()) returns () {
         if !self.markDone() {
             self.closeSpan(err);
         }
+        self.releaseConnectionQuietly();
+    }
+
+    // Releases the connection when the stream is over, ignoring a failure to close: the caller has no use for it,
+    // and the stream's own outcome is what gets reported.
+    private isolated function releaseConnectionQuietly() {
+        error? result = self.releaseConnection();
+        if result is error {
+            return;
+        }
+    }
+
+    // Closes the underlying event stream, which releases its connection, once.
+    private isolated function releaseConnection() returns error? {
+        boolean wasReleased;
+        lock {
+            wasReleased = self.released;
+            self.released = true;
+        }
+        if wasReleased {
+            return ();
+        }
+        return self.sseStream.close();
     }
 
     // Ends the stream with an error, closing the span exactly once.
