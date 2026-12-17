@@ -55,6 +55,20 @@ service /sse on new http:Listener(8081) {
         ]);
     }
 
+    // Frames that omit what the module never needs: a choice with no `delta` (an annotation-only chunk), a choice
+    // with no `index`, and a usage chunk with only a total. None of that is an error, so the text around it must still
+    // arrive and the stream must still finish.
+    resource function post lean/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"choices":[{"delta":{"role":"assistant","content":"Hello"}}]}`,
+            string `{"choices":[{"index":0,"finish_reason":null}]}`,
+            string `{"choices":[{"index":0,"delta":{"content":" world"}}]}`,
+            string `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+            string `{"choices":[],"usage":{"total_tokens":5}}`,
+            "[DONE]"
+        ]);
+    }
+
     // Two tool calls streamed in fragments, ending with a `tool_calls` finish reason.
     resource function post tools/chat/completions() returns stream<http:SseEvent, error?>|error {
         return sseEvents([

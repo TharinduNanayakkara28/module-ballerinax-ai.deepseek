@@ -118,8 +118,8 @@ type DeepSeekChatCompletionResponse record {
 };
 
 type DeepSeekUsage record {
-    int prompt_tokens;
-    int completion_tokens;
+    int prompt_tokens?;
+    int completion_tokens?;
     # Total number of tokens used (prompt + completion)
     int total_tokens?;
     # Number of prompt tokens served from cache (DeepSeek context caching)
@@ -168,10 +168,12 @@ type DeepSeekChatCompletionChunk record {
 
 # A single choice within a streamed chunk
 type DeepSeekChatChunkChoice record {
-    # Index of the choice in the list of choices
-    int index;
-    # The incremental content for this choice
-    DeepSeekChatChunkDelta delta;
+    # Index of the choice in the list of choices; only ever read to tell a choice apart, so a leaner
+    # OpenAI-compatible endpoint can omit it
+    int index?;
+    # The incremental content for this choice. Absent on a chunk that carries only annotations (for example a
+    # content-filter result), which is well-formed and carries nothing for the caller
+    DeepSeekChatChunkDelta delta?;
     # Reason the model stopped, null until the final chunk for this choice
     # (e.g., "stop", "length", "content_filter", "tool_calls", "insufficient_system_resource")
     string? finish_reason = ();
@@ -196,7 +198,7 @@ type DeepSeekChatTokenLogprob record {
     # UTF-8 byte representation of the token, null when no byte representation exists
     int[]? bytes = ();
     # The most likely tokens and their log probabilities at this position
-    DeepSeekChatTopLogprob[] top_logprobs;
+    DeepSeekChatTopLogprob[] top_logprobs?;
 };
 
 # A candidate token and its log probability at a given position
@@ -323,11 +325,12 @@ isolated function toAiChunk(DeepSeekChatCompletionChunk w) returns ai:ChatMessag
         return ();
     }
     DeepSeekChatChunkChoice c = choices[0];
-    string? content = c.delta.content == "" ? () : c.delta.content;
-    string? reasoning = c.delta?.reasoning_content == "" ? () : c.delta?.reasoning_content;
+    DeepSeekChatChunkDelta delta = c?.delta ?: {};
+    string? content = delta.content == "" ? () : delta.content;
+    string? reasoning = delta?.reasoning_content == "" ? () : delta?.reasoning_content;
 
     ai:ToolCallChunk[]? toolCalls = ();
-    DeepSeekChunkToolCall[]? wireToolCalls = c.delta?.tool_calls;
+    DeepSeekChunkToolCall[]? wireToolCalls = delta?.tool_calls;
     if wireToolCalls is DeepSeekChunkToolCall[] {
         ai:ToolCallChunk[] mappedToolCalls = [];
         foreach DeepSeekChunkToolCall t in wireToolCalls {

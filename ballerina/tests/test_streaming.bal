@@ -99,6 +99,19 @@ function testChatAsStreamBindsChunksWithoutEnvelopeFields() returns error? {
     test:assertEquals(finishReasonOf(chunks), ai:STOP);
 }
 
+// A choice with no `delta` or no `index` and a usage chunk with only a total are well-formed, and none of them may
+// end the stream: the content is fine even when a non-essential field is not there.
+@test:Config
+function testChatAsStreamToleratesLeanFrames() returns error? {
+    ModelProvider model = check streamProvider("lean");
+    stream<ai:ChatMessageChunk, ai:Error?> chunkStream =
+        check model->chatAsStream({role: ai:USER, content: "Say hello"});
+    ai:ChatMessageChunk[] chunks = check collectChunks(chunkStream);
+
+    test:assertEquals(joinContent(chunks), "Hello world");
+    test:assertEquals(finishReasonOf(chunks), ai:STOP);
+}
+
 @test:Config
 function testChatAsStreamForwardsToolCallFragments() returns error? {
     ModelProvider model = check streamProvider("tools");

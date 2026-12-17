@@ -619,8 +619,14 @@ class DeepSeekChunkIterator {
         }
         DeepSeekUsage? usage = wireChunk.usage;
         if usage is DeepSeekUsage {
-            self.span.addInputTokenCount(usage.prompt_tokens);
-            self.span.addOutputTokenCount(usage.completion_tokens);
+            int? inputTokens = usage?.prompt_tokens;
+            if inputTokens is int {
+                self.span.addInputTokenCount(inputTokens);
+            }
+            int? outputTokens = usage?.completion_tokens;
+            if outputTokens is int {
+                self.span.addOutputTokenCount(outputTokens);
+            }
         }
     }
 
